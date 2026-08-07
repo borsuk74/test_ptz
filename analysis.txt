@@ -1,0 +1,51 @@
+onvif_test_command.py is done and verified working end-to-end against your camera.
+
+  Usage:
+  - python3 onvif_test_command.py home — marks the camera's current physical position as (0°, 0°); doesn't move it.
+  - python3 onvif_test_command.py goto --pan 30 --tilt -10 — absolute move to a target in degrees relative to home.
+  - python3 onvif_test_command.py jog --dpan 5 --dtilt -5 — relative nudge from wherever it currently is.
+  - python3 onvif_test_command.py status — shows the tracked position.
+  - Add --dry-run to any move to preview without sending, --speed 0..1 to control velocity.
+
+  Key things discovered while building/testing this against your actual camera:
+  - RelativeMove and AbsoluteMove are silently accepted by this camera's firmware but never physically move it. GetStatus position feedback is also stuck and unusable.
+  - Only ContinuousMove (velocity + timed Stop) actually works, so the script drives the motors that way and tracks position itself in .ptz_session_state.json (dead reckoning, never trusting camera feedback).
+  - Calibrated speed: ~30°/sec pan, ~13.3°/sec tilt at full velocity — both constants are at the top of the file if you need to tune them later.
+
+
+  Smaller preview: the window now displays a scaled-down copy (960px wide, aspect-preserved) instead of the raw 3840x2160 frame — much easier to view and less overhead per imshow call.
+  Saved images are unaffected; cv2.imwrite still writes the original full-resolution frame, only the on-screen preview copy is shrunk.
+
+  How to capture at the current zoom level: click the "ONVIF Zoom Calibration Capture" window so it has keyboard focus, then:
+  - Enter — saves the current full-res frame to <output-dir>/zoom_<idx>_<value>/img_NNN.jpg (you can press it multiple times per zoom level)
+  - b — done with this zoom level, moves the camera to the next one
+  - q — aborts the whole run immediately
+
+  I also added that as a docstring on capture_loop so it's not just in the module header.
+
+
+  # TESTING DETECT_AT:
+
+
+ ./env/bin/python3 onvif_test_command.py goto --pan 0 --tilt 0
+  ./env/bin/python3 test_detect_ptz_camera.py --x 1 --y 1 --z -0 --zoom-duration 3  --show-view
+
+  # Rotational angular velocity depends on zoom!
+   Yes — that's a very plausible explanation, and common on ONVIF PTZ units. A few things point to it:
+
+  Why zoom can affect pan/tilt speed:
+  - ContinuousMove's Velocity.PanTilt.{x,y} is a normalized -1..1 request, not an absolute deg/sec value — the firmware maps that fraction to actual motor speed however it wants.
+  - Many PTZ cameras deliberately throttle physical pan/tilt speed as zoom increases, so that the apparent angular motion on-screen (degrees of current FOV crossed per second) stays roughly constant and operators don't
+  fly wildly off-frame at high zoom. This is a very common firmware behavior, not something exposed as a separate ONVIF parameter you can query — it's baked into the vendor's velocity mapping.
+
+  Why this matters right now: your last real run (test_detect_ptz_camera.py ... --zoom-duration 3) zoomed in for 3s and then only called stop_zoom() — it never zoomed back out. So the camera is likely still sitting at a
+  non-1x zoom level. PAN_DEG_PER_SEC/TILT_DEG_PER_SEC in ptz_camera.py were calibrated (2026-08-02/03) presumably at whatever zoom the camera happened to be at during that timed-rotation test — if that was
+  near-fully-zoomed-out and it's now zoomed in, the same x=1.0 velocity command would produce a visibly slower pan, exactly what you're seeing.
+
+  How to confirm: zoom fully back out, then re-time a pan move (or repeat the full-360° timing test) and see if the deg/sec goes back up toward ~9.27. If it does, that confirms zoom-dependent throttling.
+
+  If confirmed, options for ptz_camera.py:
+  1. Simplest: always zoom out to a known baseline (e.g. AbsoluteMove zoom to 0, or a timed zoom-out) before any pan/tilt move, so PAN_DEG_PER_SEC/TILT_DEG_PER_SEC stay valid.
+  2. More robust: query/track zoom position and recalibrate deg/sec as a function of zoom (needs multiple timed measurements at different zoom levels to fit).
+
+  Want me to check the camera's current zoom state and/or add a zoom-out-before-move step?

@@ -1,0 +1,8 @@
+.claude
+calibration*/
+backups/
+*.jpg
+env
+__pycache__
+calibration_images.zip
+.ptz_session_state.json
